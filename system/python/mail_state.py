@@ -257,13 +257,19 @@ def postfix_files(domains, addresses, aliases):
         if not local or domain not in domains:
             raise MailStateError("INVALID_MAIL_STATE", "Mailbox does not belong to a synchronized domain.")
         lines.append(f"{address} {domain}/{local}/Maildir/")
-    alias_lines = []
-    for alias in sorted(aliases, key=lambda item: item["source"]):
+    forwards = {}
+    for alias in aliases:
         source = validate_token(alias["source"], "alias source")
         destinations = [validate_token(item, "alias destination") for item in alias["destinations"]]
         if source.count("@") != 1 or source.split("@")[1] not in domains or not destinations or any(item.count("@") != 1 for item in destinations):
             raise MailStateError("INVALID_MAIL_STATE", "Invalid alias.")
-        alias_lines.append(source + "\t" + ",".join(destinations))
+        forwards[source] = destinations
+    # A virtual alias replaces the recipient, so a mailbox must list itself to
+    # keep its copy, both when it forwards and when a catch-all would match it.
+    for address in {validate_token(item, "mailbox address") for item in addresses}:
+        if address in forwards or f"@{address.split('@')[1]}" in forwards:
+            forwards[address] = list(dict.fromkeys([address, *forwards.get(address, [])]))
+    alias_lines = [f"{source}\t{','.join(forwards[source])}" for source in sorted(forwards)]
     return {"virtual_domains": "\n".join(domains) + "\n",
             "virtual_mailbox_maps": "\n".join(lines) + "\n",
             "virtual_alias_maps": "\n".join(alias_lines) + "\n"}

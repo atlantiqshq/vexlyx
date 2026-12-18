@@ -543,7 +543,11 @@ def sync_virtual_domains(domains: list, mailboxes: list = None) -> dict:
         for line in read_lines("postfix", "virtual_alias_maps"):
             parts = line.split(None, 1)
             if len(parts) == 2:
-                aliases.append({"source": parts[0], "destinations": parts[1].split(",")})
+                # postfix_files re-adds a mailbox's own address, so drop it here
+                # to avoid keeping it after the mailbox has been removed.
+                destinations = [item for item in parts[1].split(",") if item != parts[0]]
+                if destinations:
+                    aliases.append({"source": parts[0], "destinations": destinations})
         files = postfix_files(domains, mailboxes or [], aliases)
         result = publish({"postfix": stage("postfix", files)})
         return {**result, "syncedCount": len(set(domains)), "domains": sorted(set(domains)), "reloaded": True}

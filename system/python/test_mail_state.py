@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).parent))
 import mail_state as state
 import mail_state_migrate as migration
+import postfix_manager
 
 
 def snapshot():
@@ -53,6 +54,48 @@ class MailStateTests(unittest.TestCase):
         self.assertIn("keep@two.example", users)
         self.assertIn("two.example/keep/Maildir/", maps)
         self.assertIn("help@one.example", (state.active_directory("postfix") / "virtual_alias_maps").read_text())
+
+    def alias_map(self, mailboxes, aliases):
+        content = state.postfix_files(["one.example"], mailboxes, aliases)["virtual_alias_maps"]
+        return dict(line.split("\t") for line in content.splitlines() if line)
+
+    def test_forwarding_a_mailbox_keeps_a_local_copy(self):
+        result = self.alias_map(["admin@one.example"], [
+            {"source": "admin@one.example", "destinations": ["user@outside.example"]}])
+        self.assertEqual(result, {"admin@one.example": "admin@one.example,user@outside.example"})
+
+    def test_local_copy_is_not_listed_twice(self):
+        result = self.alias_map(["admin@one.example"], [
+            {"source": "admin@one.example", "destinations": ["user@outside.example", "Admin@one.example"]}])
+        self.assertEqual(result, {"admin@one.example": "admin@one.example,user@outside.example"})
+
+    def test_catch_all_does_not_swallow_existing_mailboxes(self):
+        result = self.alias_map(["admin@one.example", "sales@one.example"], [
+            {"source": "@one.example", "destinations": ["admin@one.example"]},
+            {"source": "sales@one.example", "destinations": ["user@outside.example"]}])
+        self.assertEqual(result, {
+            "@one.example": "admin@one.example",
+            "admin@one.example": "admin@one.example",
+            "sales@one.example": "sales@one.example,user@outside.example"})
+
+    def test_forward_only_address_gets_no_local_copy(self):
+        result = self.alias_map(["admin@one.example"], [
+            {"source": "help@one.example", "destinations": ["admin@one.example"]}])
+        self.assertEqual(result, {"help@one.example": "admin@one.example"})
+
+    def test_domain_sync_does_not_keep_entries_generated_for_a_removed_mailbox(self):
+        data = snapshot()
+        data["aliases"] = [
+            {"source": "@one.example", "destinations": ["keep@two.example"]},
+            {"source": "admin@one.example", "destinations": ["user@outside.example"]}]
+        data["mailboxes"].append({"address": "gone@one.example", "passwordHash": "{ARGON2ID}x", "quotaMb": 1})
+        with patch.object(state, "run_service"):
+            state.reconcile(data)
+            postfix_manager.sync_virtual_domains(data["domains"], ["keep@two.example"])
+        content = (state.active_directory("postfix") / "virtual_alias_maps").read_text()
+        self.assertEqual(dict(line.split("\t") for line in content.splitlines() if line), {
+            "@one.example": "keep@two.example",
+            "admin@one.example": "user@outside.example"})
 
     def test_password_hashes_keep_argon_parameters_and_quota(self):
         content = state.passwd_lines(snapshot()["mailboxes"])

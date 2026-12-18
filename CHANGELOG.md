@@ -4,8 +4,11 @@ All notable changes to Vexlyx are documented here. The format follows [Keep a Ch
 
 ## Unreleased
 
+## [0.4.10] - 2026-12-18
+
 ### Fixed
 
+- Submitting the login form before the page finished loading no longer sends the email and password in the page address. The sign-in button stays disabled until the form is ready, and both login forms use `POST` (#252).
 - Adding a forwarding alias no longer stops mail from reaching the mailbox. Forwarding an address that has its own mailbox moved every message to the destination, and a catch-all took mail addressed to existing mailboxes, while the delivery log still showed it as sent. A mailbox now keeps its own copy in both cases. Existing setups pick this up at the next mail change (adding or removing a mailbox or alias).
 
 ## [0.4.9] - 2026-11-21
